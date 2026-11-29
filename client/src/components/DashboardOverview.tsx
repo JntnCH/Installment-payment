@@ -60,15 +60,35 @@ function formatOverdueDuration(dueDate: string, totalDays: number): string {
     : `เกิน ${months} เดือน (${totalDays} วัน)`;
 }
 
+function monthKeyOf(value: unknown): string {
+  if (!value) return "";
+  const raw = String(value).trim();
+  const isoMatch = raw.match(/^(\d{4})-(\d{1,2})/);
+  if (isoMatch) return isoMatch[1] + "-" + isoMatch[2].padStart(2, "0");
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Bangkok",
+        year: "numeric",
+        month: "2-digit",
+      }).format(date);
+}
+
 export default function DashboardOverview({
   onNavigate,
   onOpenContract,
 }: DashboardOverviewProps) {
   const statsQuery = trpc.ledger.getStats.useQuery();
-  const sheetsTransactionsQuery = trpc.sheets.listTransactions.useQuery({ limit: 500 }, { retry: 1 });
+  const sheetsTransactionsQuery = trpc.sheets.listTransactions.useQuery({ limit: 5000 }, { retry: 1 });
+  const sheetsBalanceQuery = trpc.sheets.getBalance.useQuery(undefined, { retry: 1, refetchOnWindowFocus: true });
   const markPaidMutation = trpc.ledger.markSchedulePaid.useMutation();
   const uploadReceiptMutation = trpc.ledger.uploadReceipt.useMutation();
   const utils = trpc.useUtils();
+
+  const now = new Date();
+  const [selectedMonth, setSelectedMonth] = useState(String(now.getMonth() + 1).padStart(2, "0"));
+  const [selectedYear, setSelectedYear] = useState(String(now.getFullYear()));
 
   const [activePayItem, setActivePayItem] = useState<{
     scheduleId: string;
@@ -79,44 +99,70 @@ export default function DashboardOverview({
 
   const stats = statsQuery.data;
 
-  const monthlyCashflow = useMemo(() => {
-    const monthly = new Map<string, { month: string; inflow: number; outflow: number }>();
-    const monthOf = (value: unknown) => {
-      if (!value) return "";
-      const raw = String(value);
-      if (/^\d{4}-\d{2}/.test(raw)) return raw.slice(0, 7);
-      const date = new Date(raw);
-      return Number.isNaN(date.getTime())
-        ? ""
-        : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit" }).format(date);
-    };
+  const transactionTotals = useMemo(() => {
+    let inflow = 0;
+    let outflow = 0;
+    let netAfterSelectedMonth = 0;
+    const selectedMonthKey = `${selectedYear}-${selectedMonth}`;
+    const todayMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
     for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
       const type = String(tx.type || "").trim().toLowerCase();
       const amount = Number(tx.amount || 0);
       if (!Number.isFinite(amount)) continue;
-      const month = monthOf(tx.date);
+      const month = monthKeyOf(tx.date);
       if (!/^\d{4}-\d{2}$/.test(month)) continue;
-      const row = monthly.get(month) || { month, inflow: 0, outflow: 0 };
-      if (type === "income" || type === "payment" || type.includes("รายรับ") || type.includes("รับ")) {
-        row.inflow += amount;
-      } else if (type === "expense" || type.includes("รายจ่าย") || type.includes("จ่าย")) {
-        row.outflow += amount;
-      } else {
-        continue;
+
+      const isIncome = type === "income" || type === "payment" || type.includes("รายรับ") || type.includes("รับ");
+      const isExpense = type === "expense" || type.includes("รายจ่าย") || type.includes("จ่าย");
+      if (!isIncome && !isExpense) continue;
+
+      if (month === selectedMonthKey) {
+        if (isIncome) inflow += amount;
+        if (isExpense) outflow += amount;
       }
-      monthly.set(month, row);
+
+      const rawDate = String(tx.date || "").slice(0, 10);
+      if (month > selectedMonthKey && month <= todayMonthKey && rawDate <= todayKey) {
+        netAfterSelectedMonth += isIncome ? amount : -amount;
+      }
     }
 
-    let balance = 0;
-    return Array.from(monthly.values())
-      .sort((a, b) => a.month.localeCompare(b.month))
-      .map(row => {
-        balance += row.inflow - row.outflow;
-        return { ...row, balance };
-      })
-      .slice(-12);
+    const currentBalance = sheetsBalanceQuery.data?.balance;
+    const isPastMonth = selectedMonthKey < todayMonthKey;
+    return {
+      inflow,
+      outflow,
+      currentBalance,
+      closingBalance: typeof currentBalance === "number"
+        ? (isPastMonth ? currentBalance - netAfterSelectedMonth : currentBalance)
+        : null,
+      isPastMonth,
+    };
+  }, [sheetsTransactionsQuery.data?.data, sheetsBalanceQuery.data?.balance, selectedMonth, selectedYear]);
+
+  const availableYears = useMemo(() => {
+    const years = new Set<string>([String(now.getFullYear())]);
+    for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
+      const month = monthKeyOf(tx.date);
+      if (/^\d{4}-\d{2}$/.test(month)) years.add(month.slice(0, 4));
+    }
+    return Array.from(years).sort((a, b) => Number(b) - Number(a));
   }, [sheetsTransactionsQuery.data?.data]);
+
+  const selectedMonthLabel = new Date(Number(selectedYear), Number(selectedMonth) - 1, 1)
+    .toLocaleDateString("th-TH", { month: "long", year: "numeric" });
+  const chartMaxAmount = Math.max(
+    1,
+    transactionTotals.inflow,
+    transactionTotals.outflow,
+    Math.abs(transactionTotals.closingBalance ?? 0),
+  );
+  const money = (value: number) => "฿" + value.toLocaleString("th-TH", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
   const handleConfirmPay = async (data: {
     paymentId: string;
@@ -143,6 +189,8 @@ export default function DashboardOverview({
         note: data.note || `รับชำระจากหน้าแรก: ${activePayItem.title}`,
       });
       void utils.ledger.getStats.invalidate();
+      void utils.sheets.getBalance.invalidate();
+      void utils.sheets.listTransactions.invalidate();
       toast.success("บันทึกการรับชำระเงินเรียบร้อยแล้ว");
     } catch (err: any) {
       throw new Error(`เกิดข้อผิดพลาด: ${err.message}`);
@@ -402,53 +450,102 @@ export default function DashboardOverview({
       </div>
 
       {/* 5. Actual Monthly Cashflow Chart */}
-      {monthlyCashflow.length > 0 && (
-        <div className="bg-[#FFFCF8] rounded-[20px] border border-[#1C1917]/10 p-6 space-y-4">
+      <div className="bg-[#FFFCF8] rounded-[20px] border border-[#1C1917]/10 p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-[#1C1917]">กระแสเงินสดจริงรายเดือน</h3>
-            <p className="text-xs text-[#78716C]">คำนวณจากรายการรับ-จ่ายเท่านั้น</p>
+            <h3 className="text-sm font-semibold text-[#1C1917]">กระแสเงินสดรายเดือน</h3>
+            <p className="text-xs text-[#78716C]">เลือกเดือนและปีเพื่อดูยอดรับ–จ่ายของช่วงเวลานั้น</p>
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-[#78716C]">
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#3F6B4B]" />เงินเข้า</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#A33B2B]" />เงินออก</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#2563EB]" />เงินคงเหลือสะสม</span>
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="เลือกเดือน"
+              value={selectedMonth}
+              onChange={(event) => setSelectedMonth(event.target.value)}
+              className="min-w-0 rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-sm text-[#1C1917]"
+            >
+              {Array.from({ length: 12 }, (_, index) => {
+                const value = String(index + 1).padStart(2, "0");
+                return <option key={value} value={value}>{new Date(2026, index, 1).toLocaleDateString("th-TH", { month: "long" })}</option>;
+              })}
+            </select>
+            <select
+              aria-label="เลือกปี"
+              value={selectedYear}
+              onChange={(event) => setSelectedYear(event.target.value)}
+              className="min-w-0 rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-sm text-[#1C1917]"
+            >
+              {availableYears.map((year) => <option key={year} value={year}>{Number(year) + 543}</option>)}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                const current = new Date();
+                setSelectedMonth(String(current.getMonth() + 1).padStart(2, "0"));
+                setSelectedYear(String(current.getFullYear()));
+              }}
+              className="rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-xs font-medium text-[#1C1917]"
+            >
+              เดือนนี้
+            </button>
           </div>
-          <div className="space-y-4">
-            {monthlyCashflow.map((item) => {
-              const maxAmount = Math.max(1, item.inflow, item.outflow, Math.abs(item.balance));
-              const money = (value: number) => "฿" + value.toLocaleString("th-TH", { maximumFractionDigits: 2 });
-              return (
-                <div key={item.month} className="space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-[#1C1917]">{new Date(item.month + "-01T00:00:00").toLocaleDateString("th-TH", { month: "short", year: "numeric" })}</span>
-                    <span className={`text-xs font-mono tabular-nums ${item.balance >= 0 ? "text-[#2563EB]" : "text-[#A33B2B]"}`}>คงเหลือ {money(item.balance)}</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="w-12 shrink-0 text-[10px] text-[#78716C]">เข้า</span>
-                      <div className="h-2 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden"><div className="h-full rounded-full bg-[#3F6B4B]" style={{ width: (Math.min(100, item.inflow / maxAmount * 100) + "%") }} /></div>
-                      <span className="w-24 shrink-0 text-right text-[10px] font-mono tabular-nums">{money(item.inflow)}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-12 shrink-0 text-[10px] text-[#78716C]">ออก</span>
-                      <div className="h-2 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden"><div className="h-full rounded-full bg-[#A33B2B]" style={{ width: (Math.min(100, item.outflow / maxAmount * 100) + "%") }} /></div>
-                      <span className="w-24 shrink-0 text-right text-[10px] font-mono tabular-nums">{money(item.outflow)}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="w-12 shrink-0 text-[10px] text-[#78716C]">คงเหลือ</span>
-                      <div className="h-2 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden"><div className={`h-full rounded-full ${item.balance >= 0 ? "bg-[#2563EB]" : "bg-[#A33B2B]"}`} style={{ width: (Math.min(100, Math.abs(item.balance) / maxAmount * 100) + "%") }} /></div>
-                      <span className="w-24 shrink-0 text-right text-[10px] font-mono tabular-nums">{money(item.balance)}</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          {sheetsTransactionsQuery.isError && (
-            <p className="text-[11px] text-[#A33B2B]">บางแหล่งข้อมูลยังโหลดไม่สำเร็จ กราฟจะแสดงเฉพาะข้อมูลที่อ่านได้</p>
+        </div>
+
+        <div className="rounded-xl bg-white border border-[#1C1917]/10 p-4 space-y-1">
+          <div className="text-xs text-[#78716C]">ยอดคงเหลือจริงปัจจุบันจากบัญชี</div>
+          {sheetsBalanceQuery.isLoading ? (
+            <div className="text-lg font-semibold text-[#78716C]">กำลังโหลด...</div>
+          ) : sheetsBalanceQuery.isError ? (
+            <div className="text-sm text-[#A33B2B]">อ่านยอดคงเหลือจริงไม่สำเร็จ</div>
+          ) : (
+            <div className="text-2xl font-bold font-mono tabular-nums text-[#2563EB]">
+              {money(sheetsBalanceQuery.data?.balance ?? 0)}
+            </div>
           )}
         </div>
-      )}
+
+        <div className="flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-[#78716C]">
+          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#3F6B4B]" />เงินเข้า</span>
+          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#A33B2B]" />เงินออก</span>
+          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#2563EB]" />ยอดคงเหลือ</span>
+        </div>
+
+        <div className="text-xs font-semibold text-[#1C1917]">{selectedMonthLabel}</div>
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <span className="w-16 shrink-0 text-xs text-[#78716C]">เงินเข้า</span>
+            <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+              <div className="h-full rounded-full bg-[#3F6B4B]" style={{ width: `${Math.min(100, transactionTotals.inflow / chartMaxAmount * 100)}%` }} />
+            </div>
+            <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">{money(transactionTotals.inflow)}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-16 shrink-0 text-xs text-[#78716C]">เงินออก</span>
+            <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+              <div className="h-full rounded-full bg-[#A33B2B]" style={{ width: `${Math.min(100, transactionTotals.outflow / chartMaxAmount * 100)}%` }} />
+            </div>
+            <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">{money(transactionTotals.outflow)}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-16 shrink-0 text-xs text-[#78716C]">คงเหลือ</span>
+            <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+              <div className={`h-full rounded-full ${(transactionTotals.closingBalance ?? 0) >= 0 ? "bg-[#2563EB]" : "bg-[#A33B2B]"}`} style={{ width: `${Math.min(100, Math.abs(transactionTotals.closingBalance ?? 0) / chartMaxAmount * 100)}%` }} />
+            </div>
+            <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">
+              {transactionTotals.closingBalance === null ? "—" : money(transactionTotals.closingBalance)}
+            </span>
+          </div>
+        </div>
+        <p className="text-[11px] text-[#78716C]">
+          {transactionTotals.isPastMonth
+            ? "ยอดคงเหลือสิ้นเดือนคำนวณย้อนจากยอดจริงปัจจุบันและรายการหลังเดือนที่เลือก"
+            : "ยอดคงเหลือแสดงยอดจริงปัจจุบัน ไม่รวมรายการในอนาคต"}
+        </p>
+        {sheetsTransactionsQuery.isLoading && <p className="text-xs text-[#78716C]">กำลังโหลดรายการธุรกรรม...</p>}
+        {sheetsTransactionsQuery.isError && <p className="text-xs text-[#A33B2B]">โหลดรายการธุรกรรมไม่สำเร็จ จึงไม่สามารถคำนวณกราฟของเดือนนี้ได้</p>}
+        {(sheetsTransactionsQuery.data?.count ?? 0) >= 5000 && (
+          <p className="text-[11px] text-[#A33B2B]">รายการถึงขีดจำกัด 5,000 รายการ อาจมีประวัติเก่ากว่านี้ที่ยังไม่ถูกรวมในกราฟ</p>
+        )}
+      </div>
 
       {/* 6. Existing Repayment Projection Chart (preserved) */}
       {stats?.monthlyTimeline && stats.monthlyTimeline.length > 0 && (

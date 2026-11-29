@@ -69,7 +69,7 @@ export async function getSheetsBalance(_userId: number): Promise<SheetsBalance> 
 }
 
 export async function listSheetsTransactions(_userId: number, limit = 100): Promise<SheetsTransactions> {
-  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
   const response = await incomeExpensesApiRequest<BackendResponse<Array<Record<string, unknown>>>>(
     "GET",
     `/api/transactions?limit=${safeLimit}`,
@@ -90,7 +90,7 @@ export async function listSheetsTransactions(_userId: number, limit = 100): Prom
     ...(row.receiptUrl ? { receiptUrl: String(row.receiptUrl) } : {}),
     ...(row.note ? { note: String(row.note) } : {}),
   }));
-  return { source: "google-sheets", count: data.length, data };
+  return { source: "google-sheets", count: Number(response.count ?? data.length), data };
 }
 
 export async function createSheetsTransaction(_userId: number, input: {
