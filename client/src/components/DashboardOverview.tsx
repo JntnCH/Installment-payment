@@ -112,7 +112,7 @@ export default function DashboardOverview({
       const amount = Number(tx.amount || 0);
       if (!Number.isFinite(amount)) continue;
       const month = monthKeyOf(tx.date);
-      if (!/^\\d{4}-\\d{2}$/.test(month)) continue;
+      if (!/^\d{4}-\d{2}$/.test(month)) continue;
 
       const isIncome = type === "income" || type === "payment" || type.includes("รายรับ") || type.includes("รับ");
       const isExpense = type === "expense" || type.includes("รายจ่าย") || type.includes("จ่าย");
@@ -146,7 +146,7 @@ export default function DashboardOverview({
     const years = new Set<string>([String(now.getFullYear())]);
     for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
       const month = monthKeyOf(tx.date);
-      if (/^\\d{4}-\\d{2}$/.test(month)) years.add(month.slice(0, 4));
+      if (/^\d{4}-\d{2}$/.test(month)) years.add(month.slice(0, 4));
     }
     return Array.from(years).sort((a, b) => Number(b) - Number(a));
   }, [sheetsTransactionsQuery.data?.data]);
