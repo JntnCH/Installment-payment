@@ -60,6 +60,21 @@ function formatOverdueDuration(dueDate: string, totalDays: number): string {
     : `เกิน ${months} เดือน (${totalDays} วัน)`;
 }
 
+function monthKeyOf(value: unknown): string {
+  if (!value) return "";
+  const raw = String(value).trim();
+  const isoMatch = raw.match(/^(\d{4})-(\d{1,2})/);
+  if (isoMatch) return isoMatch[1] + "-" + isoMatch[2].padStart(2, "0");
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Bangkok",
+        year: "numeric",
+        month: "2-digit",
+      }).format(date);
+}
+
 export default function DashboardOverview({
   onNavigate,
   onOpenContract,
@@ -84,29 +99,13 @@ export default function DashboardOverview({
 
   const stats = statsQuery.data;
 
-  const monthKeyOf = (value: unknown) => {
-    if (!value) return "";
-    const raw = String(value).trim();
-    const isoMatch = raw.match(/^(\\d{4})-(\\d{1,2})/);
-    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}`;
-    const date = new Date(raw);
-    return Number.isNaN(date.getTime())
-      ? ""
-      : new Intl.DateTimeFormat("en-CA", {
-          timeZone: "Asia/Bangkok",
-          year: "numeric",
-          month: "2-digit",
-        }).format(date);
-  };
-
   const transactionTotals = useMemo(() => {
     let inflow = 0;
     let outflow = 0;
     let netAfterSelectedMonth = 0;
     const selectedMonthKey = `${selectedYear}-${selectedMonth}`;
     const todayMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    const selectedMonthEnd = new Date(Number(selectedYear), Number(selectedMonth), 0);
-    const todayKey = now.toISOString().slice(0, 10);
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
     for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
       const type = String(tx.type || "").trim().toLowerCase();
