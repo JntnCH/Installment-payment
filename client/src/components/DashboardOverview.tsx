@@ -499,7 +499,7 @@ export default function DashboardOverview({
             <div className="text-sm text-[#A33B2B]">อ่านยอดคงเหลือจริงไม่สำเร็จ</div>
           ) : (
             <div className="text-2xl font-bold font-mono tabular-nums text-[#2563EB]">
-              {money(sheetsBalanceQuery.data.balance)}
+              {money(sheetsBalanceQuery.data?.balance ?? 0)}
             </div>
           )}
         </div>
