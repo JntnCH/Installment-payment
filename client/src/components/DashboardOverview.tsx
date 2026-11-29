@@ -159,7 +159,7 @@ export default function DashboardOverview({
 
     for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
       const monthKey = monthKeyOf(tx.date);
-      if (!/^\\d{4}-\\d{2}$/.test(monthKey)) continue;
+      if (!/^\d{4}-\d{2}$/.test(monthKey)) continue;
       const type = String(tx.type || "").trim().toLowerCase();
       const amount = Number(tx.amount || 0);
       if (!Number.isFinite(amount)) continue;
