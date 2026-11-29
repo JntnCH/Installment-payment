@@ -205,7 +205,7 @@ export const appRouter = router({
       }
     }),
     listTransactions: protectedProcedure
-      .input(z.object({ limit: z.number().min(1).max(500).optional() }).optional())
+      .input(z.object({ limit: z.number().min(1).max(5000).optional() }).optional())
       .query(async ({ ctx, input }) => {
         try {
           return await listSheetsTransactions(ctx.user.id, input?.limit ?? 100);
