@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   TrendingUp,
   Plus,
@@ -89,6 +90,7 @@ export default function DashboardOverview({
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(String(now.getMonth() + 1).padStart(2, "0"));
   const [selectedYear, setSelectedYear] = useState(String(now.getFullYear()));
+  const [cashflowView, setCashflowView] = useState<"monthly" | "yearly">("monthly");
 
   const [activePayItem, setActivePayItem] = useState<{
     scheduleId: string;
@@ -141,6 +143,53 @@ export default function DashboardOverview({
       isPastMonth,
     };
   }, [sheetsTransactionsQuery.data?.data, sheetsBalanceQuery.data?.balance, selectedMonth, selectedYear]);
+
+  const yearlyCashflow = useMemo(() => {
+    const monthNames = Array.from({ length: 12 }, (_, index) =>
+      new Date(Number(selectedYear), index, 1).toLocaleDateString("th-TH", { month: "short" })
+    );
+    const months = monthNames.map((month, index) => ({
+      month,
+      monthKey: `${selectedYear}-${String(index + 1).padStart(2, "0")}`,
+      income: 0,
+      expense: 0,
+      balance: null as number | null,
+    }));
+    const netByMonth = new Map<string, number>();
+
+    for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
+      const monthKey = monthKeyOf(tx.date);
+      if (!/^\\d{4}-\\d{2}$/.test(monthKey)) continue;
+      const type = String(tx.type || "").trim().toLowerCase();
+      const amount = Number(tx.amount || 0);
+      if (!Number.isFinite(amount)) continue;
+      const isIncome = type === "income" || type === "payment" || type.includes("รายรับ") || type.includes("รับ");
+      const isExpense = type === "expense" || type.includes("รายจ่าย") || type.includes("จ่าย");
+      if (!isIncome && !isExpense) continue;
+
+      const net = isIncome ? amount : -amount;
+      netByMonth.set(monthKey, (netByMonth.get(monthKey) ?? 0) + net);
+      if (monthKey.startsWith(`${selectedYear}-`)) {
+        const monthIndex = Number(monthKey.slice(5, 7)) - 1;
+        if (monthIndex >= 0 && monthIndex < 12) {
+          if (isIncome) months[monthIndex].income += amount;
+          if (isExpense) months[monthIndex].expense += amount;
+        }
+      }
+    }
+
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const currentBalance = sheetsBalanceQuery.data?.balance;
+    for (const month of months) {
+      if (month.monthKey > currentMonthKey || typeof currentBalance !== "number") continue;
+      let netAfterMonth = 0;
+      for (const [key, net] of netByMonth) {
+        if (key > month.monthKey && key <= currentMonthKey) netAfterMonth += net;
+      }
+      month.balance = currentBalance - netAfterMonth;
+    }
+    return months;
+  }, [sheetsTransactionsQuery.data?.data, sheetsBalanceQuery.data?.balance, selectedYear]);
 
   const availableYears = useMemo(() => {
     const years = new Set<string>([String(now.getFullYear())]);
@@ -449,25 +498,34 @@ export default function DashboardOverview({
         </div>
       </div>
 
-      {/* 5. Actual Monthly Cashflow Chart */}
+      {/* 5. Monthly / Yearly Cashflow */}
       <div className="bg-[#FFFCF8] rounded-[20px] border border-[#1C1917]/10 p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-[#1C1917]">กระแสเงินสดรายเดือน</h3>
-            <p className="text-xs text-[#78716C]">เลือกเดือนและปีเพื่อดูยอดรับ–จ่ายของช่วงเวลานั้น</p>
+            <h3 className="text-sm font-semibold text-[#1C1917]">กระแสเงินสด</h3>
+            <p className="text-xs text-[#78716C]">
+              {cashflowView === "yearly" ? "เปรียบเทียบรายรับ รายจ่าย และยอดคงเหลือครบ 12 เดือน" : "เลือกเดือนและปีเพื่อดูยอดรับ–จ่ายของช่วงเวลานั้น"}
+            </p>
           </div>
-          <div className="flex items-center gap-2">
-            <select
-              aria-label="เลือกเดือน"
-              value={selectedMonth}
-              onChange={(event) => setSelectedMonth(event.target.value)}
-              className="min-w-0 rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-sm text-[#1C1917]"
-            >
-              {Array.from({ length: 12 }, (_, index) => {
-                const value = String(index + 1).padStart(2, "0");
-                return <option key={value} value={value}>{new Date(2026, index, 1).toLocaleDateString("th-TH", { month: "long" })}</option>;
-              })}
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-lg border border-[#1C1917]/15 bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setCashflowView("monthly")}
+                aria-pressed={cashflowView === "monthly"}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium ${cashflowView === "monthly" ? "bg-[#1C1917] text-white" : "text-[#78716C]"}`}
+              >
+                รายเดือน
+              </button>
+              <button
+                type="button"
+                onClick={() => setCashflowView("yearly")}
+                aria-pressed={cashflowView === "yearly"}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium ${cashflowView === "yearly" ? "bg-[#1C1917] text-white" : "text-[#78716C]"}`}
+              >
+                รายปี (12 เดือน)
+              </button>
+            </div>
             <select
               aria-label="เลือกปี"
               value={selectedYear}
@@ -476,17 +534,32 @@ export default function DashboardOverview({
             >
               {availableYears.map((year) => <option key={year} value={year}>{Number(year) + 543}</option>)}
             </select>
-            <button
-              type="button"
-              onClick={() => {
-                const current = new Date();
-                setSelectedMonth(String(current.getMonth() + 1).padStart(2, "0"));
-                setSelectedYear(String(current.getFullYear()));
-              }}
-              className="rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-xs font-medium text-[#1C1917]"
-            >
-              เดือนนี้
-            </button>
+            {cashflowView === "monthly" && (
+              <>
+                <select
+                  aria-label="เลือกเดือน"
+                  value={selectedMonth}
+                  onChange={(event) => setSelectedMonth(event.target.value)}
+                  className="min-w-0 rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-sm text-[#1C1917]"
+                >
+                  {Array.from({ length: 12 }, (_, index) => {
+                    const value = String(index + 1).padStart(2, "0");
+                    return <option key={value} value={value}>{new Date(2026, index, 1).toLocaleDateString("th-TH", { month: "long" })}</option>;
+                  })}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const current = new Date();
+                    setSelectedMonth(String(current.getMonth() + 1).padStart(2, "0"));
+                    setSelectedYear(String(current.getFullYear()));
+                  }}
+                  className="rounded-lg border border-[#1C1917]/15 bg-white px-3 py-2 text-xs font-medium text-[#1C1917]"
+                >
+                  เดือนนี้
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -504,44 +577,81 @@ export default function DashboardOverview({
         </div>
 
         <div className="flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-[#78716C]">
-          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#3F6B4B]" />เงินเข้า</span>
-          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#A33B2B]" />เงินออก</span>
-          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#2563EB]" />ยอดคงเหลือ</span>
+          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#3F6B4B]" />รายรับ</span>
+          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#A33B2B]" />รายจ่าย</span>
+          <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm bg-[#2563EB]" />คงเหลือ</span>
         </div>
 
-        <div className="text-xs font-semibold text-[#1C1917]">{selectedMonthLabel}</div>
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="w-16 shrink-0 text-xs text-[#78716C]">เงินเข้า</span>
-            <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
-              <div className="h-full rounded-full bg-[#3F6B4B]" style={{ width: `${Math.min(100, transactionTotals.inflow / chartMaxAmount * 100)}%` }} />
+        {cashflowView === "yearly" ? (
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-[#1C1917]">ภาพรวมปี {Number(selectedYear) + 543} (ครบ 12 เดือน)</div>
+            <div className="w-full h-[300px] sm:h-[360px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={yearlyCashflow}
+                  margin={{ top: 12, right: 8, left: 8, bottom: 8 }}
+                  barCategoryGap="18%"
+                  onClick={(state) => {
+                    const payload = state?.activePayload?.[0]?.payload as { monthKey?: string } | undefined;
+                    if (payload?.monthKey) {
+                      setSelectedMonth(payload.monthKey.slice(5, 7));
+                      setCashflowView("monthly");
+                    }
+                  }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 10 }} width={68} tickFormatter={(value) => Number(value).toLocaleString("th-TH")} />
+                  <Tooltip
+                    formatter={(value) => typeof value === "number" ? money(value) : "ไม่มีข้อมูล"}
+                    labelFormatter={(label) => `เดือน${label}`}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar dataKey="income" name="รายรับ" fill="#6B9F59" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="expense" name="รายจ่าย" fill="#D94B45" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="balance" name="คงเหลือสิ้นเดือน" fill="#4F83D9" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
-            <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">{money(transactionTotals.inflow)}</span>
+            <p className="text-[11px] text-[#78716C]">แตะแท่งกราฟของเดือนเพื่อเปิดรายละเอียดรายเดือน · เดือนอนาคตจะแสดงยอดคงเหลือเป็นค่าว่าง</p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="w-16 shrink-0 text-xs text-[#78716C]">เงินออก</span>
-            <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
-              <div className="h-full rounded-full bg-[#A33B2B]" style={{ width: `${Math.min(100, transactionTotals.outflow / chartMaxAmount * 100)}%` }} />
+        ) : (
+          <>
+            <div className="text-xs font-semibold text-[#1C1917]">{selectedMonthLabel}</div>
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="w-16 shrink-0 text-xs text-[#78716C]">รายรับ</span>
+                <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+                  <div className="h-full rounded-full bg-[#3F6B4B]" style={{ width: `${Math.min(100, transactionTotals.inflow / chartMaxAmount * 100)}%` }} />
+                </div>
+                <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">{money(transactionTotals.inflow)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-16 shrink-0 text-xs text-[#78716C]">รายจ่าย</span>
+                <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+                  <div className="h-full rounded-full bg-[#A33B2B]" style={{ width: `${Math.min(100, transactionTotals.outflow / chartMaxAmount * 100)}%` }} />
+                </div>
+                <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">{money(transactionTotals.outflow)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-16 shrink-0 text-xs text-[#78716C]">คงเหลือ</span>
+                <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+                  <div className={`h-full rounded-full ${(transactionTotals.closingBalance ?? 0) >= 0 ? "bg-[#2563EB]" : "bg-[#A33B2B]"}`} style={{ width: `${Math.min(100, Math.abs(transactionTotals.closingBalance ?? 0) / chartMaxAmount * 100)}%` }} />
+                </div>
+                <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">
+                  {transactionTotals.closingBalance === null ? "—" : money(transactionTotals.closingBalance)}
+                </span>
+              </div>
             </div>
-            <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">{money(transactionTotals.outflow)}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-16 shrink-0 text-xs text-[#78716C]">คงเหลือ</span>
-            <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
-              <div className={`h-full rounded-full ${(transactionTotals.closingBalance ?? 0) >= 0 ? "bg-[#2563EB]" : "bg-[#A33B2B]"}`} style={{ width: `${Math.min(100, Math.abs(transactionTotals.closingBalance ?? 0) / chartMaxAmount * 100)}%` }} />
-            </div>
-            <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">
-              {transactionTotals.closingBalance === null ? "—" : money(transactionTotals.closingBalance)}
-            </span>
-          </div>
-        </div>
-        <p className="text-[11px] text-[#78716C]">
-          {transactionTotals.isPastMonth
-            ? "ยอดคงเหลือสิ้นเดือนคำนวณย้อนจากยอดจริงปัจจุบันและรายการหลังเดือนที่เลือก"
-            : "ยอดคงเหลือแสดงยอดจริงปัจจุบัน ไม่รวมรายการในอนาคต"}
-        </p>
+            <p className="text-[11px] text-[#78716C]">
+              {transactionTotals.isPastMonth
+                ? "ยอดคงเหลือสิ้นเดือนคำนวณย้อนจากยอดจริงปัจจุบันและรายการหลังเดือนที่เลือก"
+                : "ยอดคงเหลือแสดงยอดจริงปัจจุบัน ไม่รวมรายการในอนาคต"}
+            </p>
+          </>
+        )}
         {sheetsTransactionsQuery.isLoading && <p className="text-xs text-[#78716C]">กำลังโหลดรายการธุรกรรม...</p>}
-        {sheetsTransactionsQuery.isError && <p className="text-xs text-[#A33B2B]">โหลดรายการธุรกรรมไม่สำเร็จ จึงไม่สามารถคำนวณกราฟของเดือนนี้ได้</p>}
+        {sheetsTransactionsQuery.isError && <p className="text-xs text-[#A33B2B]">โหลดรายการธุรกรรมไม่สำเร็จ จึงไม่สามารถคำนวณกราฟได้</p>}
         {(sheetsTransactionsQuery.data?.count ?? 0) >= 5000 && (
           <p className="text-[11px] text-[#A33B2B]">รายการถึงขีดจำกัด 5,000 รายการ อาจมีประวัติเก่ากว่านี้ที่ยังไม่ถูกรวมในกราฟ</p>
         )}
