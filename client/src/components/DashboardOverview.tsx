@@ -154,6 +154,7 @@ export default function DashboardOverview({
       income: 0,
       expense: 0,
       balance: null as number | null,
+      balanceChart: null as number | null,
     }));
     const netByMonth = new Map<string, number>();
 
@@ -187,6 +188,8 @@ export default function DashboardOverview({
         if (key > month.monthKey && key <= currentMonthKey) netAfterMonth += net;
       }
       month.balance = currentBalance - netAfterMonth;
+      // Keep every grouped bar rising from the same zero baseline; Tooltip retains the signed balance.
+      month.balanceChart = Math.abs(month.balance);
     }
     return months;
   }, [sheetsTransactionsQuery.data?.data, sheetsBalanceQuery.data?.balance, selectedYear]);
@@ -603,13 +606,19 @@ export default function DashboardOverview({
                   <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                   <YAxis tick={{ fontSize: 10 }} width={68} tickFormatter={(value) => Number(value).toLocaleString("th-TH")} />
                   <Tooltip
-                    formatter={(value) => typeof value === "number" ? money(value) : "ไม่มีข้อมูล"}
+                    formatter={(value, name, item) => {
+                      if (name === "คงเหลือสิ้นเดือน") {
+                        const actualBalance = item.payload?.balance;
+                        return typeof actualBalance === "number" ? money(actualBalance) : "ไม่มีข้อมูล";
+                      }
+                      return typeof value === "number" ? money(value) : "ไม่มีข้อมูล";
+                    }}
                     labelFormatter={(label) => `เดือน${label}`}
                   />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar dataKey="income" name="รายรับ" fill="#6B9F59" radius={[3, 3, 0, 0]} />
                   <Bar dataKey="expense" name="รายจ่าย" fill="#D94B45" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="balance" name="คงเหลือสิ้นเดือน" fill="#4F83D9" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="balanceChart" name="คงเหลือสิ้นเดือน" fill="#4F83D9" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
