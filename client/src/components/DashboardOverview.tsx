@@ -211,6 +211,14 @@ export default function DashboardOverview({
     transactionTotals.outflow,
     Math.abs(transactionTotals.closingBalance ?? 0),
   );
+  const yearlyChartMaxAmount = Math.max(
+    1,
+    ...yearlyCashflow.flatMap((month) => [
+      month.income,
+      month.expense,
+      Math.abs(month.balance ?? 0),
+    ]),
+  );
   const money = (value: number) => "฿" + value.toLocaleString("th-TH", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -586,43 +594,55 @@ export default function DashboardOverview({
         </div>
 
         {cashflowView === "yearly" ? (
-          <div className="space-y-2">
+          <div className="space-y-4">
             <div className="text-xs font-semibold text-[#1C1917]">ภาพรวมปี {Number(selectedYear) + 543} (ครบ 12 เดือน)</div>
-            <div className="w-full h-[300px] sm:h-[360px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={yearlyCashflow}
-                  margin={{ top: 12, right: 8, left: 8, bottom: 8 }}
-                  barCategoryGap="18%"
-                  onClick={(state) => {
-                    const payload = state?.activePayload?.[0]?.payload as { monthKey?: string } | undefined;
-                    if (payload?.monthKey) {
-                      setSelectedMonth(payload.monthKey.slice(5, 7));
-                      setCashflowView("monthly");
-                    }
-                  }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 10 }} width={68} tickFormatter={(value) => Number(value).toLocaleString("th-TH")} />
-                  <Tooltip
-                    formatter={(value, name, item) => {
-                      if (name === "คงเหลือสิ้นเดือน") {
-                        const actualBalance = item.payload?.balance;
-                        return typeof actualBalance === "number" ? money(actualBalance) : "ไม่มีข้อมูล";
-                      }
-                      return typeof value === "number" ? money(value) : "ไม่มีข้อมูล";
-                    }}
-                    labelFormatter={(label) => `เดือน${label}`}
-                  />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <Bar dataKey="income" name="รายรับ" fill="#6B9F59" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="expense" name="รายจ่าย" fill="#D94B45" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="balanceChart" name="คงเหลือสิ้นเดือน" fill="#4F83D9" radius={[3, 3, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="space-y-4">
+              {yearlyCashflow.map((month) => {
+                const balance = month.balance;
+                const rows = [
+                  { label: "รายรับ", amount: month.income, color: "bg-[#3F6B4B]" },
+                  { label: "รายจ่าย", amount: month.expense, color: "bg-[#A33B2B]" },
+                  {
+                    label: "คงเหลือ",
+                    amount: balance,
+                    color: balance !== null && balance < 0 ? "bg-[#A33B2B]" : "bg-[#2563EB]",
+                  },
+                ];
+                return (
+                  <section key={month.monthKey} className="rounded-xl border border-[#1C1917]/10 bg-white p-3 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMonth(month.monthKey.slice(5, 7));
+                        setCashflowView("monthly");
+                      }}
+                      className="flex w-full items-center justify-between text-left"
+                      aria-label={`ดูรายละเอียดรายเดือน ${month.month}`}
+                    >
+                      <span className="text-sm font-semibold text-[#1C1917]">{month.month}</span>
+                      <span className="text-[11px] text-[#78716C]">ดูรายละเอียดรายเดือน →</span>
+                    </button>
+                    <div className="space-y-3">
+                      {rows.map((row) => (
+                        <div key={row.label} className="flex items-center gap-2">
+                          <span className="w-16 shrink-0 text-xs text-[#78716C]">{row.label}</span>
+                          <div className="h-3 flex-1 rounded-full bg-[#1C1917]/5 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${row.color}`}
+                              style={{ width: row.amount === null ? "0%" : `${Math.min(100, Math.abs(row.amount) / yearlyChartMaxAmount * 100)}%` }}
+                            />
+                          </div>
+                          <span className="w-28 shrink-0 text-right text-xs font-mono tabular-nums">
+                            {row.amount === null ? "—" : money(row.amount)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
             </div>
-            <p className="text-[11px] text-[#78716C]">แตะแท่งกราฟของเดือนเพื่อเปิดรายละเอียดรายเดือน · เดือนอนาคตจะแสดงยอดคงเหลือเป็นค่าว่าง</p>
+            <p className="text-[11px] text-[#78716C]">ใช้สเกลเดียวกันทั้ง 12 เดือนเพื่อเปรียบเทียบได้ · แตะชื่อเดือนเพื่อเปิดรายละเอียดรายเดือน · เดือนอนาคตจะแสดงยอดคงเหลือเป็นค่าว่าง</p>
           </div>
         ) : (
           <>
