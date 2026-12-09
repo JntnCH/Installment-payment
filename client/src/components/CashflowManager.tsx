@@ -31,8 +31,9 @@ export default function CashflowManager() {
   const balanceQuery = trpc.sheets.getBalance.useQuery(undefined, {
     retry: 1,
   });
+  // Match DashboardOverview so both views use the same Google Sheets transaction window.
   const sheetsTxQuery = trpc.sheets.listTransactions.useQuery(
-    { limit: 100 },
+    { limit: 5000 },
     { retry: 1 },
   );
   const createSheetsTx = trpc.sheets.createTransaction.useMutation();
