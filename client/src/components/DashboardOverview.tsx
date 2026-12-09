@@ -61,6 +61,11 @@ function formatOverdueDuration(dueDate: string, totalDays: number): string {
     : `เกิน ${months} เดือน (${totalDays} วัน)`;
 }
 
+function isCashflowIncome(type?: string): boolean {
+  const t = String(type || "").toLowerCase();
+  return t === "income" || t.includes("รับ") || t === "payment";
+}
+
 function monthKeyOf(value: unknown): string {
   if (!value) return "";
   const raw = String(value).trim();
@@ -110,26 +115,24 @@ export default function DashboardOverview({
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
     for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
-      const type = String(tx.type || "").trim().toLowerCase();
       const amount = Number(tx.amount || 0);
       if (!Number.isFinite(amount)) continue;
       const month = monthKeyOf(tx.date);
       if (!/^\d{4}-\d{2}$/.test(month)) continue;
 
-      const isIncome = type === "income" || type === "payment" || type.includes("รายรับ") || type.includes("รับ");
-      const isExpense = type === "expense" || type.includes("รายจ่าย") || type.includes("จ่าย");
-      if (!isIncome && !isExpense) continue;
+      // Match CashflowManager: every non-income transaction is treated as an expense.
+      const isIncome = isCashflowIncome(tx.type);
 
       if (month === selectedMonthKey) {
         if (isIncome) inflow += amount;
-        if (isExpense) outflow += amount;
+        else outflow += amount;
       }
 
       const rawDate = String(tx.date || "").slice(0, 10);
       if (month > selectedMonthKey && month <= todayMonthKey && rawDate <= todayKey) {
         netAfterSelectedMonth += isIncome ? amount : -amount;
       }
-    }
+    }    }
 
     const currentBalance = sheetsBalanceQuery.data?.balance;
     const isPastMonth = selectedMonthKey < todayMonthKey;
@@ -161,12 +164,9 @@ export default function DashboardOverview({
     for (const tx of sheetsTransactionsQuery.data?.data ?? []) {
       const monthKey = monthKeyOf(tx.date);
       if (!/^\d{4}-\d{2}$/.test(monthKey)) continue;
-      const type = String(tx.type || "").trim().toLowerCase();
       const amount = Number(tx.amount || 0);
       if (!Number.isFinite(amount)) continue;
-      const isIncome = type === "income" || type === "payment" || type.includes("รายรับ") || type.includes("รับ");
-      const isExpense = type === "expense" || type.includes("รายจ่าย") || type.includes("จ่าย");
-      if (!isIncome && !isExpense) continue;
+      const isIncome = isCashflowIncome(tx.type);
 
       const net = isIncome ? amount : -amount;
       netByMonth.set(monthKey, (netByMonth.get(monthKey) ?? 0) + net);
@@ -174,10 +174,10 @@ export default function DashboardOverview({
         const monthIndex = Number(monthKey.slice(5, 7)) - 1;
         if (monthIndex >= 0 && monthIndex < 12) {
           if (isIncome) months[monthIndex].income += amount;
-          if (isExpense) months[monthIndex].expense += amount;
+          else months[monthIndex].expense += amount;
         }
       }
-    }
+    }    }
 
     const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const currentBalance = sheetsBalanceQuery.data?.balance;
