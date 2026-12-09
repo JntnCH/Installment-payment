@@ -132,7 +132,7 @@ export default function DashboardOverview({
       if (month > selectedMonthKey && month <= todayMonthKey && rawDate <= todayKey) {
         netAfterSelectedMonth += isIncome ? amount : -amount;
       }
-    }    }
+    }
 
     const currentBalance = sheetsBalanceQuery.data?.balance;
     const isPastMonth = selectedMonthKey < todayMonthKey;
@@ -177,7 +177,7 @@ export default function DashboardOverview({
           else months[monthIndex].expense += amount;
         }
       }
-    }    }
+    }
 
     const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     const currentBalance = sheetsBalanceQuery.data?.balance;
